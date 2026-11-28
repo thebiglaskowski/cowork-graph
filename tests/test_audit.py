@@ -21,6 +21,26 @@ from cowork_graph.audit import (
 )
 from cowork_graph.cli import _cmd_build
 
+
+def _mini_db(docs, tags=()):
+    """In-memory graph: docs = [(path, doc_type)], tags = [(doc_path, tag)]."""
+    conn = db.connect(":memory:")
+    for path, doc_type in docs:
+        conn.execute(
+            "INSERT INTO doc (path, title, status, doc_type, last_modified, parsed_at,"
+            " parse_status) VALUES (?, ?, 'active', ?, '2026-01-01', '2026-01-01', 'ok')",
+            (path, path, doc_type),
+        )
+    for path, tag in tags:
+        conn.execute("INSERT OR IGNORE INTO tag (tag) VALUES (?)", (tag,))
+        conn.execute(
+            "INSERT INTO edge (source_type, source_id, edge_type, target_type, target_id)"
+            " VALUES ('doc', ?, 'TAGGED', 'tag', ?)",
+            (path, tag),
+        )
+    return conn
+
+
 CORPUS = Path(__file__).parent / "fixtures" / "corpus"
 
 
@@ -212,6 +232,28 @@ class TestOrphanDocs:
             assert "path" in item
             assert "title" in item
 
+    def test_journal_entries_exempt_but_null_type_leaves_flagged(self):
+        conn = _mini_db(
+            [
+                ("personal/05-journal/2026/2026-08-02.md", "journal"),
+                ("personal/leaf.md", None),  # doc_type NULL, like most leaves
+                ("personal/typed.md", "research"),
+                ("personal/hub.md", "hub"),
+            ]
+        )
+        paths = {r["path"] for r in orphan_docs(conn)}
+        assert paths == {"personal/leaf.md", "personal/typed.md"}
+
+    def test_project_tag_alone_does_not_count_as_linked(self):
+        # Membership is link-based: a leaf tagged into a project with a hub,
+        # but never linked from it, is still an orphan.
+        conn = _mini_db(
+            [("x/hub.md", "hub"), ("x/leaf.md", None)],
+            [("x/hub.md", "project/x"), ("x/leaf.md", "project/x")],
+        )
+        conn.execute("INSERT INTO project (slug, hub_doc, is_ghost) VALUES ('x', 'x/hub.md', 0)")
+        assert [r["path"] for r in orphan_docs(conn)] == ["x/leaf.md"]
+
 
 # ---------------------------------------------------------------------------
 # decision_drift
@@ -259,6 +301,37 @@ class TestTagDrift:
         at_2 = tag_drift(audit_db, max_count=2)
         at_1 = tag_drift(audit_db, max_count=1)
         assert len(at_1) <= len(at_2)
+
+    def test_blog_draft_display_tags_skipped(self):
+        conn = _mini_db(
+            [
+                ("personal/04-blog/drafts/omarchy/post.md", None),
+                ("personal/notes/old-post.md", None),
+            ],
+            [
+                ("personal/04-blog/drafts/omarchy/post.md", "Linux"),  # Astro tag: skipped
+                ("personal/04-blog/drafts/omarchy/post.md", "type/oddball"),  # namespaced: kept
+                ("personal/notes/old-post.md", "divorce"),  # not a blog draft: kept
+            ],
+        )
+        tags = {r["tag"] for r in tag_drift(conn)}
+        assert tags == {"type/oddball", "divorce"}
+
+    def test_blog_draft_usage_does_not_inflate_counts(self):
+        # "AI" on two drafts and one other doc counts as one use, so it is flagged.
+        conn = _mini_db(
+            [
+                ("personal/04-blog/drafts/a/post.md", None),
+                ("personal/04-blog/drafts/b/post.md", None),
+                ("personal/notes/n.md", None),
+            ],
+            [
+                ("personal/04-blog/drafts/a/post.md", "AI"),
+                ("personal/04-blog/drafts/b/post.md", "AI"),
+                ("personal/notes/n.md", "AI"),
+            ],
+        )
+        assert tag_drift(conn, max_count=1) == [{"tag": "AI", "doc_count": 1}]
 
 
 # ---------------------------------------------------------------------------

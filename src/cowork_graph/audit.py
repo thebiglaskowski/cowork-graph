@@ -174,12 +174,24 @@ def inconsistent_hub_state(conn: sqlite3.Connection) -> list[dict]:
     ]
 
 
+# Log-shaped doc types orphan_docs skips: a daily note has no structural
+# inbound link by design (decision 2026-11-28, same class as the 2026-10-16
+# evergreen exemptions in stale_active_docs).
+ORPHAN_EXEMPT_TYPES = ("journal",)
+
+
 def orphan_docs(conn: sqlite3.Connection) -> list[dict]:
-    """Active non-hub docs with no inbound LINKS_TO, RELATED_TO, or BLOCKS edges."""
+    """Active non-hub, non-journal docs with no inbound LINKS_TO, RELATED_TO, or BLOCKS edges.
+
+    Membership is link-based: a project tag alone does not count, because the
+    check exists to catch docs nobody can navigate to from a hub.
+    """
+    exempt = ", ".join(f"'{t}'" for t in ("hub", *ORPHAN_EXEMPT_TYPES))
     rows = conn.execute(
         "SELECT d.path, d.title FROM doc d"
         f" WHERE {EFFECTIVE_STATUS} = 'active'"
-        " AND d.doc_type IS NOT 'hub'"
+        # COALESCE: doc_type is NULL on most leaves; a bare NOT IN would drop them.
+        f" AND COALESCE(d.doc_type, '') NOT IN ({exempt})"
         " AND NOT EXISTS ("
         "  SELECT 1 FROM edge e"
         "  WHERE e.target_type='doc' AND e.target_id=d.path"
@@ -205,17 +217,28 @@ def decision_drift(conn: sqlite3.Connection) -> list[dict]:
     return [{"id": r["id"], "date": r["date"], "title": r["title"]} for r in rows]
 
 
+# Blog drafts carry the Astro site's display tags ("AI", "Linux", ...) in
+# frontmatter. They are the published blog's taxonomy, not cowork's, so
+# un-namespaced tags on docs under this prefix don't count toward tag_drift
+# (decision 2026-11-28, replacing per-tag suppressions).
+BLOG_DRAFTS_LIKE = "personal/04-blog/drafts/%"
+
+
 def tag_drift(conn: sqlite3.Connection, *, max_count: int = 2) -> list[dict]:
-    """Tags used by <= max_count docs — likely typos or one-off conventions."""
+    """Tags used by <= max_count docs — likely typos or one-off conventions.
+
+    Un-namespaced tags on blog drafts are skipped (see BLOG_DRAFTS_LIKE).
+    """
     rows = conn.execute(
         "SELECT t.tag, COUNT(e.source_id) AS doc_count"
         " FROM tag t"
         " JOIN edge e ON e.target_type='tag' AND e.target_id=t.tag"
         "  AND e.edge_type='TAGGED'"
+        "  AND NOT (e.source_id LIKE ? AND t.tag NOT LIKE '%/%')"
         " GROUP BY t.tag"
         " HAVING COUNT(e.source_id) <= ?"
         " ORDER BY COUNT(e.source_id) ASC, t.tag ASC",
-        (max_count,),
+        (BLOG_DRAFTS_LIKE, max_count),
     ).fetchall()
     return [{"tag": r["tag"], "doc_count": r["doc_count"]} for r in rows]
 
