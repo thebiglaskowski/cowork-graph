@@ -39,8 +39,12 @@ RE_MD_LINK = re.compile(r"\[(?P<text>[^\]]+)\]\((?P<target>[^\s)]+)(?:\s+\"[^\"]
 # Related-block lines (single-line blockquotes with a bold label)
 # ---------------------------------------------------------------------------
 
+# An optional parenthetical qualifier after the label, e.g.
+# "> **Siblings (strategic stack):**", is allowed and discarded: the label group
+# captures only the base word, so the edge type is unchanged.
 RE_RELATED_BLOCK = re.compile(
-    r"^>\s*\*\*(?P<label>Related hubs?|Siblings?|Downstream|Upstream):\*\*\s*(?P<targets>.+?)\s*$",
+    r"^>\s*\*\*(?P<label>Related hubs?|Siblings?|Downstream|Upstream)"
+    r"(?:\s*\([^()*\n]*\))?:\*\*\s*(?P<targets>.+?)\s*$",
     re.MULTILINE,
 )
 

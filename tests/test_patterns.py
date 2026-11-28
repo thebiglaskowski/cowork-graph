@@ -174,6 +174,22 @@ class TestRelatedBlock:
         m = RE_RELATED_BLOCK.search(line)
         assert m is not None
 
+    def test_parenthetical_qualifier_keeps_base_label(self):
+        line = "> **Siblings (strategic stack):** [a](a.md) · [b](b.md)"
+        m = RE_RELATED_BLOCK.search(line)
+        assert m is not None
+        assert m.group("label") == "Siblings"
+        assert "[a](a.md)" in m.group("targets")
+
+    def test_qualifier_on_related_hubs(self):
+        m = RE_RELATED_BLOCK.search("> **Related hubs (other entities):** [h](h.md)")
+        assert m is not None
+        assert m.group("label") == "Related hubs"
+
+    def test_word_qualifier_still_not_a_block(self):
+        # "Sibling skills:" is a different label, not a qualifier; out of scope.
+        assert RE_RELATED_BLOCK.search("> **Sibling skills:** [s](s.md)") is None
+
     def test_downstream(self):
         line = "> **Downstream:** [dep](d.md)"
         m = RE_RELATED_BLOCK.search(line)

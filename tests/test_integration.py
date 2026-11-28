@@ -273,3 +273,62 @@ class TestThresholdExitCode:
         monkeypatch.setattr(cfg_mod, "load", patched_load2)
         exit_code = _cmd_build([])
         assert exit_code == 1
+
+
+class TestRebuildMatchesFreshBuild:
+    """A full build over an existing DB must equal a build into an empty one."""
+
+    @staticmethod
+    def _build(monkeypatch, root: Path, db_path: Path) -> None:
+        import cowork_graph.config as cfg_mod
+
+        original_load = cfg_mod.load
+
+        def patched_load(config_path=None):
+            cfg = original_load(config_path=db_path.parent / "config.toml")
+            cfg.cowork_root = root
+            cfg.db_path = db_path
+            return cfg
+
+        monkeypatch.setattr(cfg_mod, "load", patched_load)
+        assert _cmd_build([]) == 0
+        monkeypatch.setattr(cfg_mod, "load", original_load)
+
+    @staticmethod
+    def _snapshot(db_path: Path) -> dict:
+        conn = db.connect(db_path)
+        out = {
+            "doc": set(conn.execute("SELECT path FROM doc").fetchall()),
+            "edge": set(
+                conn.execute(
+                    "SELECT source_type, source_id, edge_type, target_type, target_id,"
+                    " edge_subtype FROM edge"
+                ).fetchall()
+            ),
+            "broken_link": set(conn.execute("SELECT source_doc, link_target FROM broken_link")),
+        }
+        conn.close()
+        return out
+
+    def test_rebuild_drops_stale_rows(self, tmp_path, monkeypatch):
+        import shutil
+
+        root = tmp_path / "corpus"
+        shutil.copytree(CORPUS, root)
+        live = tmp_path / "live" / "graph.db"
+        live.parent.mkdir()
+        self._build(monkeypatch, root, live)
+
+        # Change the corpus under the existing DB: strip every link from one
+        # doc and delete another outright.
+        docs = sorted(p for p in root.rglob("*.md") if "_archive" not in p.parts)
+        edited, removed = docs[0], docs[1]
+        edited.write_text("---\ntags:\n  - status/active\n---\n\n# Edited\n\nNo links.\n")
+        removed.unlink()
+        self._build(monkeypatch, root, live)
+
+        fresh = tmp_path / "fresh" / "graph.db"
+        fresh.parent.mkdir()
+        self._build(monkeypatch, root, fresh)
+
+        assert self._snapshot(live) == self._snapshot(fresh)

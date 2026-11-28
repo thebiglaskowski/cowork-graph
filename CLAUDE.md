@@ -144,6 +144,7 @@ Shipped during the passive trust window, outside the numbered phases:
 - **Hub-derived status** (002236d; cowork 3d0d6a5 plan, 81152a2 migration, 2026-10-08) — implements the 2026-09-24 "work status lives on hubs" decision. Effective status is computed at query time (`EFFECTIVE_STATUS` in `queries.py`): a leaf tagged active or untagged takes its project hub's status. `stale_active_docs` is judged per hub. `resolve_ghost_projects` now re-resolves every project so incremental mode can't leave a stale `hub_doc`. Rules live in plan.md "Hub-derived status".
 - **fastmcp 4.0.11** (efd1ffa, 2026-10-08) — MCP SDK v2. Verified against the bundled `mcp-remote` before restarting the live unit.
 - **jl-graph mcpb extension** (b1ec9f7) — Claude Desktop extension source. Renamed from `cowork-graph` because Desktop reserves the `cowork` prefix and silently drops colliding extensions; the tool prefix clients see is now `mcp__jl-graph__*`.
+- **Audit triage + rebuild parity** (7f94943 and follow-up, 2026-11-28) — `orphan_docs` exempts `type/journal`; `tag_drift` ignores un-namespaced tags on blog drafts; related-block labels accept a parenthetical qualifier (`Siblings (strategic stack):`). Full `build` now clears each doc's previous parse and drops docs gone from disk, so it matches a fresh build. Before this, stale edges survived every rebuild.
 
 - **Phase 8** (semantic layer) — built 2026-11-07, absorbing and retiring cowork-rag-chat. Four new MCP tools, separate `semantic.db`, eval parity 56/56 top-1 vs. the RAG's 55/56.
 

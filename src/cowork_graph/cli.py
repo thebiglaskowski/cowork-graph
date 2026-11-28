@@ -200,8 +200,10 @@ def _cmd_build(_args: list[str]) -> int:
     # entity-vote accumulator for project→entity inference (second pass)
     project_entity_votes: dict[str, dict[str, int]] = {}  # project_slug -> {entity -> count}
 
+    seen: set[str] = set()
     for abs_path, rel_path in walk(cowork_root):
         n_docs += 1
+        seen.add(rel_path)
         text = abs_path.read_text(encoding="utf-8")
         try:
             last_mod = datetime.fromtimestamp(abs_path.stat().st_mtime, tz=UTC).isoformat()
@@ -226,6 +228,9 @@ def _cmd_build(_args: list[str]) -> int:
 
         conn.execute("BEGIN")
         try:
+            # Clear the previous parse first, as incremental mode does: upserts
+            # alone would keep edges and broken links the doc no longer has.
+            db.delete_doc(conn, rel_path)
             n_broken_links += _write_doc_to_db(
                 conn,
                 result,
@@ -246,7 +251,15 @@ def _cmd_build(_args: list[str]) -> int:
     # ---------------------------------------------------------------------------
     # Pass 3: project→entity edges (majority-vote)
     # ---------------------------------------------------------------------------
+    # Docs gone from disk since the last build: drop every derived row.
     conn.execute("BEGIN")
+    for (gone,) in conn.execute("SELECT path FROM doc").fetchall():
+        if gone not in seen:
+            db.delete_doc(conn, gone)
+    conn.execute("COMMIT")
+
+    conn.execute("BEGIN")
+    conn.execute("DELETE FROM edge WHERE edge_type='MEMBER_OF_ENTITY' AND source_type='project'")
     for slug, votes in project_entity_votes.items():
         winning_entity = max(votes, key=lambda e: votes[e])
         db.upsert_edge(

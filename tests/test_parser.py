@@ -68,6 +68,11 @@ class TestExtractRelatedBlocks:
             extract_related_blocks("Just body text with [links](x.md).", doc_path="root.md") == []
         )
 
+    def test_qualified_siblings_line_is_a_block_not_inline_links(self):
+        body = "> **Siblings (strategic stack):** [a](a.md) · [b](../b.md)\n"
+        blocks = extract_related_blocks(body, doc_path="p/s/greene.md")
+        assert [(b.label, b.targets) for b in blocks] == [("Siblings", ["p/s/a.md", "p/b.md"])]
+
     def test_related_block_target_without_dotdot_unchanged(self):
         # A same-directory target has no .. to collapse — must survive normpath intact.
         blocks = extract_related_blocks(
