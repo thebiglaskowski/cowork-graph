@@ -186,9 +186,24 @@ class TestRelatedBlock:
         assert m is not None
         assert m.group("label") == "Related hubs"
 
-    def test_word_qualifier_still_not_a_block(self):
-        # "Sibling skills:" is a different label, not a qualifier; out of scope.
-        assert RE_RELATED_BLOCK.search("> **Sibling skills:** [s](s.md)") is None
+    def test_word_qualifier_on_sibling(self):
+        for label in ("Sibling skills", "Sibling top-level peers", "Siblings docs"):
+            m = RE_RELATED_BLOCK.search(f"> **{label}:** [s](s.md)")
+            assert m is not None, label
+            assert m.group("label") in ("Sibling", "Siblings")
+
+    def test_word_and_parenthetical_qualifiers_combined(self):
+        m = RE_RELATED_BLOCK.search("> **Sibling finance hubs (other entities):** [f](f.md)")
+        assert m is not None
+        assert m.group("label") == "Sibling"
+
+    def test_word_qualifier_only_on_sibling(self):
+        # Other labels take a parenthetical only; a word qualifier is a different label.
+        assert RE_RELATED_BLOCK.search("> **Upstream entity:** [u](u.md)") is None
+        assert RE_RELATED_BLOCK.search("> **Downstream deps:** [d](d.md)") is None
+        # Proper nouns are fine as qualifier words.
+        m = RE_RELATED_BLOCK.search("> **Sibling DropTok docs:** [s](s.md)")
+        assert m is not None and m.group("label") == "Sibling"
 
     def test_downstream(self):
         line = "> **Downstream:** [dep](d.md)"
