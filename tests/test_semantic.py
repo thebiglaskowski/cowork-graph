@@ -349,6 +349,49 @@ class TestSearch:
             "personal/atlas.md"
         ]
 
+    def test_non_markdown_files_take_nearest_hub_folder_project(self, tmp_path):
+        cfg = make_cfg(
+            tmp_path,
+            {
+                "personal/care/records.txt": "zebra intake form",
+                "personal/care/deep/scans/visit.txt": "zebra visit summary",
+                "personal/care/sub/report.txt": "zebra sub report",
+                "personal/shared/both.txt": "zebra shared memo",
+                "personal/loose.txt": "zebra loose page",
+                "root-hub-only.txt": "zebra root page",
+            },
+        )
+        _sync(cfg)
+        conn = db.connect(cfg.db_path)
+        for slug, hub in (
+            ("care", "personal/care/care-hub.md"),
+            ("caresub", "personal/care/sub/sub-hub.md"),
+            ("alpha", "personal/shared/alpha-hub.md"),
+            ("beta", "personal/shared/beta-hub.md"),
+            ("rooted", "rooted-hub.md"),
+        ):
+            conn.execute(
+                "INSERT INTO project (slug, hub_doc, is_ghost) VALUES (?, ?, 0)", (slug, hub)
+            )
+        conn.commit()
+        conn.close()
+
+        got = {h.path: h for h in _q(cfg, "zebra", limit=30).items}
+        assert got["personal/care/records.txt"].projects == ["care"]
+        assert got["personal/care/deep/scans/visit.txt"].projects == ["care"]
+        assert got["personal/care/sub/report.txt"].projects == ["caresub"]  # nearest wins
+        assert got["personal/shared/both.txt"].projects == []  # two hubs: ambiguous
+        assert got["personal/loose.txt"].projects == []
+        assert got["root-hub-only.txt"].projects == []  # a root hub claims nothing
+        assert got["personal/care/records.txt"].status is None
+        assert got["personal/care/records.txt"].title == "records.txt"
+
+        assert {h.path for h in _q(cfg, "zebra", project="care", limit=30).items} == {
+            "personal/care/records.txt",
+            "personal/care/deep/scans/visit.txt",
+        }
+        assert _q(cfg, "zebra", status="active", limit=30).items == []
+
     def test_status_filter_without_graph_fails_loud(self, indexed):
         with pytest.raises(RuntimeError, match="graph"):
             _q(indexed, "atlas", status="active")

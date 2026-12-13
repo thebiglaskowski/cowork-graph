@@ -86,8 +86,44 @@ def _graph_conn(cfg: Config) -> sqlite3.Connection | None:
     return conn
 
 
+def hub_folders(conn: sqlite3.Connection) -> dict[str, str | None]:
+    """{folder: project slug} for every folder holding a project hub.
+
+    A folder holding hubs for more than one project maps to None (ambiguous).
+    A hub at the corpus root claims no folder.
+    """
+    folders: dict[str, str | None] = {}
+    for r in conn.execute("SELECT slug, hub_doc FROM project WHERE hub_doc IS NOT NULL"):
+        d = posixpath.dirname(r["hub_doc"])
+        if d:
+            folders[d] = None if d in folders else r["slug"]
+    return folders
+
+
+def folder_project(path: str, folders: dict[str, str | None]) -> str | None:
+    """The project of the nearest folder above `path` that holds a project hub.
+
+    The nearest hub folder decides: if it is ambiguous the answer is None,
+    without climbing further.
+    """
+    d = posixpath.dirname(path)
+    while d:
+        if d in folders:
+            return folders[d]
+        d = posixpath.dirname(d)
+    return None
+
+
 def graph_info(cfg: Config, paths: list[str]) -> dict[str, dict]:
-    """{path: {title, status, projects}} for paths the graph knows (markdown docs)."""
+    """{path: {title, status, projects}} for the given paths.
+
+    Markdown docs the graph knows get their title, effective status and
+    project memberships. Any other file (PDF, image, office, text, or markdown
+    the graph didn't parse) gets the project of the nearest hub folder above
+    it, computed here at query time like effective status, so nothing is
+    stored and full and incremental builds can't diverge on it. Those files
+    get no title and no status.
+    """
     info: dict[str, dict] = {}
     conn = _graph_conn(cfg)
     if conn is None or not paths:
@@ -109,6 +145,12 @@ def graph_info(cfg: Config, paths: list[str]) -> dict[str, dict]:
             ):
                 if r["source_id"] in info:
                     info[r["source_id"]]["projects"].append(r["target_id"])
+        folders = hub_folders(conn)
+        for path in paths:
+            if path not in info:
+                slug = folder_project(path, folders)
+                if slug:
+                    info[path] = {"title": None, "status": None, "projects": [slug]}
     finally:
         conn.close()
     return info
